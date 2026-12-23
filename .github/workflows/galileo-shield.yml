@@ -19,9 +19,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Install SDK
-        run: sdkmanager "platforms;android-36"
+      - name: Use runner Android SDK
+        run: |
+          test -n "$ANDROID_HOME"
+          if [ ! -d "$ANDROID_HOME/platforms/android-36" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+          fi
+          test -d "$ANDROID_HOME/platforms/android-36"
       - name: Optional verified developer model
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.model_sha256 != '' }}
         env:
