@@ -116,7 +116,8 @@ class Media3Engine(
     private var shieldVodJob: kotlinx.coroutines.Job? = null
     private var shieldVodFile: java.io.File? = null
     private var shieldVodUrl: String? = null
-    private var shieldVodGeneration = 0L
+    @Volatile private var shieldVodGeneration = 0L
+    @Volatile private var shieldVodCall: okhttp3.Call? = null
     private var bufferedLink: String? = null
     private var bufferedLocal: String? = null
     private var unbufferable: String? = null
@@ -747,6 +748,8 @@ class Media3Engine(
     private fun clearShieldVod() {
         shieldVodGeneration++
         shieldVodJob?.cancel()
+        shieldVodCall?.cancel()
+        shieldVodCall = null
         shieldVodJob = null
         shieldVodFile?.delete()
         shieldVodFile = null
@@ -754,9 +757,9 @@ class Media3Engine(
     }
 
     private fun startShieldVod(r: Request) {
-        if (r.drm != null || !r.url.substringBefore('?').endsWith(".mp4", ignoreCase = true) ||
+        if (r.drm != null || shieldVodExtension(r.url) == null ||
             !(r.url.startsWith("https://") || r.url.startsWith("http://"))) {
-            shieldStop("Only progressive MP4 is supported for protected VOD")
+            shieldStop("Unsupported protected VOD container")
             return
         }
         if (shieldVodJob?.isActive == true && shieldVodUrl == r.url) return
@@ -774,11 +777,16 @@ class Media3Engine(
         clearShieldVod()
         shieldVodUrl = r.url
         val generation = shieldVodGeneration
-        _state.update { it.copy(isBuffering = true, notice = "Galileo Shield: scanning full video") }
+        _state.update { it.copy(isBuffering = true, notice = "Galileo Shield: preparing model") }
         shieldVodJob = bufferScope.launch {
             var approved: java.io.File? = null
             try {
-                approved = GalileoVod.prepare(context, http, r.url, r.userAgent, r.headers)
+                approved = GalileoVod.prepare(context, http, r.url, r.userAgent, r.headers, onCall = { call ->
+                    shieldVodCall = call
+                    if (generation != shieldVodGeneration) call.cancel()
+                }, status = { status ->
+                    if (generation == shieldVodGeneration) _state.update { it.copy(notice = status, isBuffering = true) }
+                })
                 if (generation != shieldVodGeneration || request?.url != r.url) return@launch
                 shieldVodFile = approved
                 approved = null
@@ -790,7 +798,7 @@ class Media3Engine(
             catch (err: Exception) {
                 if (generation == shieldVodGeneration) {
                     app.tiviate.data.EventLog.problem("Shield", "VOD: ${err.javaClass.simpleName}/${err.cause?.javaClass?.simpleName.orEmpty()}")
-                    shieldStop("VOD blocked or analysis unavailable")
+                    shieldStop(if (err is java.io.IOException && (err is ShieldTransportException || err is java.net.SocketTimeoutException || err is java.net.UnknownHostException || err is java.net.ConnectException || err is javax.net.ssl.SSLException)) protectedNetworkReason(err) else "VOD blocked or analysis unavailable")
                 }
             } finally { approved?.delete() }
         }
@@ -805,7 +813,7 @@ class Media3Engine(
         player.clearMediaItems()
         dropBuffer()
         clearShieldVod()
-        showIssue(PlaybackIssue.UNSUPPORTED_FORMAT, "Galileo Shield: $reason")
+        showIssue(if (reason.contains("timed out") || reason.contains("unreachable") || reason.contains("DNS")) PlaybackIssue.NO_CONNECTION else PlaybackIssue.UNSUPPORTED_FORMAT, "Galileo Shield: $reason")
     }
 
     private fun startBuffer(r: Request) {

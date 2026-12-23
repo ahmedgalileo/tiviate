@@ -245,10 +245,15 @@ fun VodPlayerScreen(item: VodPlay) {
         sideLevel?.let { (zone, level) -> app.tiviate.ui.player.SideLevelIndicator(zone, level, Modifier.align(if (zone < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp).testTag("vod_side_level")) }
         when {
             playback.issue != null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(t(playback.issue!!.title), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize))
+                val shieldReason = playback.issueDetail?.takeIf { it.startsWith("Galileo Shield: ") }?.removePrefix("Galileo Shield: ")
+                Text(t(if (shieldReason != null) "Galileo Shield stopped playback" else playback.issue!!.title), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize))
+                shieldReason?.let { Text(t(it), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize)) }
                 ActionButton(t("Try again"), { engine.retryNow() }, tag = "vod_retry")
             }
-            playback.isBuffering && !playback.isPaused -> Box(Modifier.align(Alignment.Center)) { Spinner(48.dp) }
+            playback.isBuffering && !playback.isPaused -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spinner(48.dp)
+                playback.notice?.let { Text(t(it), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize)) }
+            }
         }
         if (controls) {
             Column(

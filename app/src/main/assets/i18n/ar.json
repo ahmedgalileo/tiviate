@@ -1186,4 +1186,14 @@
   "Strict visual protection": "حماية مرئية مشددة",
   "Changing sensitivity requires your parental PIN.": "تغيير الحساسية يتطلب الرقم السري للرقابة الأبوية.",
   "Set a parental PIN to change protection sensitivity.": "اضبط الرقم السري للرقابة الأبوية لتغيير حساسية الحماية."
+,
+  "Galileo Shield: reconnecting stream": "جاري إعادة الاتصال بالبث المحمي",
+  "Galileo Shield: downloading video": "جاري تنزيل الفيديو للفحص المحلي",
+  "Protected stream TLS validation failed": "فشل التحقق من شهادة اتصال البث",
+  "Protected stream DNS lookup failed": "تعذر الوصول إلى اسم سيرفر البث",
+  "Protected stream connection or response timed out": "انتهت مهلة الاتصال بسيرفر البث أو انتظار رده",
+  "Protected stream server unreachable": "تعذر الاتصال بسيرفر البث",
+  "Protected stream redirect rejected": "تم رفض إعادة توجيه غير آمنة للبث",
+  "Unsupported protected VOD container": "صيغة الفيديو غير مدعومة في الحماية",
+  "VOD blocked by protection": "تم حجب الفيديو بواسطة الحماية"
 }

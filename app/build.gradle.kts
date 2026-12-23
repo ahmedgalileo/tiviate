@@ -19,8 +19,8 @@ android {
         applicationId = "com.galileo.safeiptv"
         minSdk = 24
         targetSdk = if (play) 36 else 35
-        versionCode = 71
-        versionName = "1.0.0-alpha05"
+        versionCode = 72
+        versionName = "1.0.0-alpha06"
         resValue("string", "app_name", "Galileo Safe IPTV")
         buildConfigField("boolean", "GALILEO_SHIELD", "true")
         testInstrumentationRunner = "app.tiviate.TiviateTestRunner"
