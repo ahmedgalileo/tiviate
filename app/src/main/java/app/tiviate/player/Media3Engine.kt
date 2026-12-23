@@ -112,6 +112,7 @@ class Media3Engine(
     private var playingSinceMs = 0L
     /** Rewind live TV (Settings → Playback): the buffer on the device, and which link it holds (or couldn't). */
     private var liveBuffer: LiveBuffer? = null
+    private var shieldFailedRequest: Request? = null
     private var shieldVodJob: kotlinx.coroutines.Job? = null
     private var shieldVodFile: java.io.File? = null
     private var shieldVodUrl: String? = null
@@ -216,7 +217,10 @@ class Media3Engine(
         override fun run() {
             val p = player
             if (GalileoShield.enabled && request != null && bufferedLocal != null && liveBuffer?.alive != true) {
-                shieldStop("Analyzer stopped")
+                shieldStop(liveBuffer?.shieldFailure ?: "Analyzer stopped")
+            }
+            if (GalileoShield.enabled && request != null && bufferedLocal == null && liveBuffer?.alive == true) {
+                liveBuffer?.shieldStatus?.let { status -> if (_state.value.notice != status) _state.update { it.copy(notice = status, isBuffering = true) } }
             }
             if (request != null && pausedAtMs == null && (!GalileoShield.enabled || bufferedLocal != null)) {
                 val buffering = p.playbackState == Player.STATE_BUFFERING
@@ -578,6 +582,7 @@ class Media3Engine(
     ) {
         main.removeCallbacks(retryRunnable)
         if (GalileoShield.enabled) {
+            shieldFailedRequest = null
             player.stop()
             player.clearMediaItems()
             dropBuffer()
@@ -783,13 +788,18 @@ class Media3Engine(
                 if (pausedAtMs == null) player.play()
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (err: Exception) {
-                if (generation == shieldVodGeneration) shieldStop("VOD blocked or analysis unavailable")
+                if (generation == shieldVodGeneration) {
+                    app.tiviate.data.EventLog.problem("Shield", "VOD: ${err.javaClass.simpleName}/${err.cause?.javaClass?.simpleName.orEmpty()}")
+                    shieldStop("VOD blocked or analysis unavailable")
+                }
             } finally { approved?.delete() }
         }
     }
 
     private fun shieldStop(reason: String) {
+        shieldFailedRequest = request ?: shieldFailedRequest
         request = null
+        app.tiviate.data.EventLog.problem("Shield", reason)
         main.removeCallbacks(retryRunnable)
         player.stop()
         player.clearMediaItems()
@@ -808,10 +818,11 @@ class Media3Engine(
         } else liveBuffer?.takeIf { it.windowMs == window } ?: LiveBuffer(java.io.File(context.cacheDir, "live"), http, window).also { liveBuffer?.clear(); liveBuffer = it }
         bufferedLink = r.url
         bufferedLocal = null
+        if (GalileoShield.enabled) _state.update { it.copy(isBuffering = true, notice = "Galileo Shield: preparing model") }
         bufferScope.launch {
             val local = buffer.start(r.url, r.userAgent, r.headers)
             if (request?.url != r.url || liveBuffer !== buffer) return@launch // another channel meanwhile
-            if (GalileoShield.enabled && (local == null || !buffer.alive)) { shieldStop("Analysis unavailable or timed out"); return@launch }
+            if (GalileoShield.enabled && (local == null || !buffer.alive)) { shieldStop(buffer.shieldFailure ?: "Protected stream did not become ready"); return@launch }
             if (local == null) unbufferable = r.url else bufferedLocal = local
             startCurrent()
         }
@@ -1021,6 +1032,10 @@ class Media3Engine(
 
     override fun retryNow() {
         // "Try again" starts over from the best known link, with format guessing allowed again.
+        if (GalileoShield.enabled && request == null) {
+            request = shieldFailedRequest ?: return
+            shieldFailedRequest = null
+        }
         request = request?.let { r ->
             r.copy(url = workingUrl[r.channelKey] ?: r.originalUrl, forcedMime = null, triedOtherFormat = false, played = false)
         }
@@ -1239,6 +1254,7 @@ class Media3Engine(
         main.removeCallbacks(retryRunnable)
         main.removeCallbacks(reopenRunnable)
         reopenAt = null
+        shieldFailedRequest = null
         request = null
         pausedAtMs = null
         handingOver = false

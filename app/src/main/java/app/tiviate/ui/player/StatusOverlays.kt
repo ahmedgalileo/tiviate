@@ -112,11 +112,12 @@ fun ErrorCard(
             channel?.let {
                 Text("${it.number}  ·  ${it.name}", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
             }
-            Text(t(issue.title), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
-            Text(t(issue.body), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize, textAlign = TextAlign.Center))
+            val shieldReason = detail?.takeIf { it.startsWith("Galileo Shield: ") }?.removePrefix("Galileo Shield: ")
+            Text(t(if (shieldReason != null) "Galileo Shield stopped playback" else issue.title), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
+            Text(t(if (shieldReason != null) "Playback stopped because protection could not verify the video." else issue.body), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize, textAlign = TextAlign.Center))
             detail?.let {
                 Text(
-                    tf("Details: %s", it),
+                    tf("Details: %s", if (shieldReason != null) t(shieldReason) else it),
                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
                     modifier = Modifier.background(Tokens.Raised, Tokens.SmallShape).padding(horizontal = 10.dp, vertical = 4.dp).testTag("error_detail"),
                 )
@@ -125,7 +126,7 @@ fun ErrorCard(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionButton(t("Try again"), onRetry, Modifier.focusRequester(first), primary = true, tag = "error_retry")
                 ActionButton(t("Next channel"), onNext, tag = "error_next")
-                ActionButton(t("Other player"), onExternal, tag = "error_external")
+                if (!app.tiviate.BuildConfig.GALILEO_SHIELD) ActionButton(t("Other player"), onExternal, tag = "error_external")
             }
         }
     }

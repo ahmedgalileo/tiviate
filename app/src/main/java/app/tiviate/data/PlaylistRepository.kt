@@ -185,13 +185,15 @@ class PlaylistRepository(
         try {
             syncLock.withLock { playlistSyncer.sync(playlistId) { trySend(SyncProgress.Channels(it)) } }
             send(SyncProgress.Guide(0))
+            // Titles do not wait for the potentially slow XMLTV guide.
+            syncLibraryLater(playlistId)
             guideLock.withLock { epgSyncer.syncForPlaylist(playlistId) { trySend(SyncProgress.Guide(it)) } }
             send(SyncProgress.Done)
             EventLog.note("Playlist", "$playlistId loaded")
-            syncLibraryLater(playlistId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e.message?.let { it.startsWith("Categories:") || it.startsWith("Channels:") } == true) syncLibraryLater(playlistId)
             EventLog.note("Playlist", "$playlistId failed: ${e.message ?: e.javaClass.simpleName}")
             send(SyncProgress.Failed(e.message ?: "Sync failed"))
         }

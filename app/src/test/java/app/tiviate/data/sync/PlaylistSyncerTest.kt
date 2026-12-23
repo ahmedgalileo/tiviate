@@ -118,6 +118,24 @@ class PlaylistSyncerTest {
     }
 
     @Test
+    fun xtreamNewAccountRecoversCategoriesFromM3u() = runBlocking {
+        val server = h.url("/").trimEnd('/')
+        h.routes["/player_api.php?username=u&password=p"] = { text("""{"user_info":{"auth":1,"allowed_output_formats":["ts"]}}""") }
+        h.routes["/player_api.php?username=u&password=p&action=get_live_categories"] = { text("busy", code = 503) }
+        h.routes["/get.php?username=u&password=p&type=m3u_plus&output=ts"] = {
+            text("#EXTM3U\n#EXTINF:-1 group-title=\"News\",A\n$server/live/u/p/1.ts\n")
+        }
+        h.routes["/player_api.php?username=u&password=p&action=get_live_streams"] = {
+            text("""[{"name":"A","stream_id":1,"category_id":"7"}]""")
+        }
+        val id = h.db.playlists().insert(PlaylistEntity(name = "X", type = PlaylistType.XTREAM, xtreamServer = server, xtreamUser = "u", xtreamPass = "p"))
+        h.playlistSyncer().sync(id)
+        val channel = h.db.channels().allInPlaylist(id).single()
+        assertEquals("News", channel.groupName)
+        assertEquals("x:1", channel.stableKey)
+    }
+
+    @Test
     fun xtreamWithoutItsGroupListKeepsTheGroups() = runBlocking {
         val streams = """[{"name":"A","stream_id":1,"category_id":"1"},{"name":"B","stream_id":2,"category_id":"2"}]"""
         h.routes["/player_api.php?username=u&password=p&action=get_live_categories"] = {

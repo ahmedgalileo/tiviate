@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
-import android.os.Build
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
@@ -27,7 +26,6 @@ internal object GalileoShield {
     const val DELAY_MS = 40_000L
     const val WINDOW_MS = 120_000L
     private const val SIZE = 320
-    private const val STEP_US = 250_000L
     private const val MAX_SEGMENT_US = 15_000_000L
     private fun prefs(context: Context) = context.getSharedPreferences("galileo_shield", Context.MODE_PRIVATE)
     fun strict(context: Context) = prefs(context).getBoolean("strict", true)
@@ -40,23 +38,28 @@ internal object GalileoShield {
     private val env by lazy { OrtEnvironment.getEnvironment() }
     private var session: OrtSession? = null
 
-    @Synchronized private fun detect(context: Context, image: Bitmap): Boolean {
-        val ort = session ?: run {
+    @Synchronized fun prepare(context: Context): OrtSession = session ?: run {
             OrtSession.SessionOptions().use { options ->
-                options.setIntraOpNumThreads(2)
+                options.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
                 env.createSession(GalileoModel.load(context), options).also { session = it }
             }
         }
-        val square = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-        try {
+
+    private val pixels = IntArray(SIZE * SIZE)
+    private val rgb = FloatArray(SIZE * SIZE * 3)
+    private val square by lazy { Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888) }
+    private val paint by lazy { Paint(Paint.FILTER_BITMAP_FLAG) }
+
+    @Synchronized private fun detect(context: Context, image: Bitmap): Boolean {
+        val ort = prepare(context)
+        run {
             val scale = SIZE.toFloat() / maxOf(image.width, image.height)
             val canvas = Canvas(square)
             canvas.drawColor(Color.BLACK)
             canvas.drawBitmap(image, null, Rect(0, 0, (image.width * scale).toInt().coerceAtLeast(1),
-                (image.height * scale).toInt().coerceAtLeast(1)), Paint(Paint.FILTER_BITMAP_FLAG))
-            val pixels = IntArray(SIZE * SIZE)
+                (image.height * scale).toInt().coerceAtLeast(1)), paint)
+
             square.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
-            val rgb = FloatArray(pixels.size * 3)
             for (i in pixels.indices) {
                 rgb[i] = Color.red(pixels[i]) / 255f
                 rgb[pixels.size + i] = Color.green(pixels[i]) / 255f
@@ -73,7 +76,7 @@ internal object GalileoShield {
                     return blocked.any { klass -> rows[klass + 4].any { it >= threshold } }
                 }
             }
-        } finally { square.recycle() }
+        }
     }
 
     /** true only if every requested sample succeeded and none triggered the detector. */
@@ -88,29 +91,17 @@ internal object GalileoShield {
             if (video.size != 1) throw IOException("Expected one video track")
         } finally { extractor.release() }
         val retriever = MediaMetadataRetriever()
-        try {
+        val measured = try {
             retriever.setDataSource(segment.absolutePath)
-            val measured = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 ?.times(1000) ?: throw IOException("Missing duration")
-            if (measured <= 0 || measured > 14_400_000_000L || (durationUs != null && kotlin.math.abs(measured - durationUs) > 500_000L)) throw IOException("Uncertain segment timing")
-            var time = 0L
-            while (time < measured) {
-                checkActive()
-                if (Thread.currentThread().isInterrupted) throw IOException("Scan interrupted")
-                val frame = if (Build.VERSION.SDK_INT >= 27) {
-                    val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-                    val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                    if (width <= 0 || height <= 0) throw IOException("Invalid video dimensions")
-                    val ratio = SIZE.toFloat() / maxOf(width, height)
-                    retriever.getScaledFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST,
-                        (width * ratio).toInt().coerceAtLeast(1), (height * ratio).toInt().coerceAtLeast(1))
-                } else retriever.getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST)
-                if (frame == null) throw IOException("Frame decode failed")
-                try { if (detect(context, frame)) return false } finally { frame.recycle() }
-                time += STEP_US
-            }
-            return true
         } finally { retriever.release() }
+        if (measured <= 0 || measured > 14_400_000_000L || (durationUs != null && kotlin.math.abs(measured - durationUs) > 500_000L)) throw IOException("Uncertain segment timing")
+        // One continuous decode instead of seeking independently for every sample.
+        // Use the longer known timeline so a truncated tail is never approved.
+        return GalileoFrameDecoder.scan(segment, maxOf(measured, durationUs ?: 0L), checkActive) { frame ->
+            detect(context, frame)
+        }
     }
 }
 

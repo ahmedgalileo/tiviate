@@ -136,10 +136,15 @@ fun PhoneHome() {
                     modifier = Modifier.testTag("phone_play_last"),
                 ) { Icon(Icons.Rounded.PlayCircle, contentDescription = t("Play"), tint = Tokens.Text, modifier = Modifier.size(64.dp)) }
                 playback.issue != null -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(t(playback.issue!!.title), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize))
+                    val shieldReason = playback.issueDetail?.takeIf { it.startsWith("Galileo Shield: ") }?.removePrefix("Galileo Shield: ")
+                    Text(t(if (shieldReason != null) "Galileo Shield stopped playback" else playback.issue!!.title), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize))
+                    if (shieldReason != null) Text(t(shieldReason), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), modifier = Modifier.padding(horizontal = 12.dp))
                     app.tiviate.ui.components.ActionButton(t("Try again"), { graph.player.retry() })
                 }
-                playback.isBuffering -> Spinner(40.dp)
+                playback.isBuffering -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spinner(40.dp)
+                    playback.notice?.let { Text(t(it), style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize), modifier = Modifier.padding(horizontal = 12.dp)) }
+                }
             }
             if (controls && playback.channelKey != null) {
                 Row(

@@ -11,6 +11,7 @@ class TsSegmenter(
     private val targetUs: Long = 2_000_000,
     /** Past this a segment ends at the next picture, keyframe or not; at twice this with nowhere to cut, it is dropped. */
     private val maxBytes: Int = 16 * 1024 * 1024,
+    private val requireKeyframes: Boolean = false,
     /** A finished segment, written straight from its buffer (report 297: a copy of it ran a Fire TV out of memory). */
     private val onSegment: (segment: ByteArrayOutputStream, durationUs: Long) -> Unit,
 ) {
@@ -20,6 +21,7 @@ class TsSegmenter(
     private var pmt: ByteArray? = null
     private var pmtPid = -1
     private var mainPid = -1
+    private var mainType = -1
     private var current: ByteArrayOutputStream? = null
     private var startPts = -1L
     /** Seen at least once: then only keyframes start a segment. */
@@ -55,12 +57,17 @@ class TsSegmenter(
             pid == 0 && start -> if (readPat(p, payload)) pat = p.copyOf()
             pid == pmtPid && start -> if (readPmt(p, payload)) pmt = p.copyOf()
             pid == mainPid && start && payload + 14 <= PACKET -> pts(p, payload)?.let { pts ->
-                val keyframe = adaptation and 2 != 0 && (p[4].toInt() and 0xFF) > 0 && p[5].toInt() and 0x40 != 0
+                val keyframe = (adaptation and 2 != 0 && (p[4].toInt() and 0xFF) > 0 && p[5].toInt() and 0x40 != 0) || (requireKeyframes && isIdr(p, payload))
                 if (keyframe) keyframes = true
                 // A channel that stops marking keyframes (or whose clock stalls) grew one segment until the box ran out
                 // of memory (crash reports, 0.9.7, Fire TV): past maxBytes any picture start ends it.
                 val tooBig = (current?.size() ?: 0) >= maxBytes
-                if (keyframe || !keyframes || tooBig) cutAt(pts, force = tooBig)
+                if (requireKeyframes) {
+                    // Only independently decodable segments may enter the protected analyzer.
+                    // Never publish a forced non-keyframe cut.
+                    if (tooBig && !keyframe) { current = null; startPts = -1L }
+                    if (keyframe) cutAt(pts, force = false)
+                } else if (keyframe || !keyframes || tooBig) cutAt(pts, force = tooBig)
             }
         }
         val segment = current ?: return
@@ -107,11 +114,25 @@ class TsSegmenter(
             val type = p[at].toInt() and 0xFF
             val pid = ((p[at + 1].toInt() and 0x1F) shl 8) or (p[at + 2].toInt() and 0xFF)
             if (first < 0) first = pid
-            if (type in VIDEO_TYPES) { mainPid = pid; return true }
+            if (type in VIDEO_TYPES) { mainPid = pid; mainType = type; return true }
             at += 5 + (((p[at + 3].toInt() and 0x0F) shl 8) or (p[at + 4].toInt() and 0xFF))
         }
         mainPid = first
         return true
+    }
+
+    // Some TS panels omit the random-access indicator. Only accept a visible IDR NAL
+    // at a PES boundary; a non-IDR intra picture is not sufficient for protected cuts.
+    private fun isIdr(p: ByteArray, payload: Int): Boolean {
+        if (mainType != 0x1B && mainType != 0x24 || payload + 9 >= PACKET) return false
+        val start = payload + 9 + (p[payload + 8].toInt() and 0xFF)
+        for (i in start until PACKET - 3) {
+            if (p[i].toInt() != 0 || p[i + 1].toInt() != 0 || p[i + 2].toInt() != 1) continue
+            val nal = p[i + 3].toInt() and 255
+            if (mainType == 0x1B && nal and 31 == 5) return true
+            if (mainType == 0x24 && ((nal shr 1) and 63) in 19..20) return true
+        }
+        return false
     }
 
     /** The PES header's PTS (90 kHz), or null. */

@@ -39,6 +39,10 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
     private var init: String? = null
     private var newConnection = false
     private var job: Job? = null
+    @Volatile var shieldFailure: String? = null
+        private set
+    @Volatile var shieldStatus: String? = null
+        private set
 
     /** Still taking the stream in (false once it stopped for good: the engine then starts it again). */
     @Volatile var alive = false
@@ -47,6 +51,8 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
     /** Starts taking [url] in; the local list once [READY] segments are there, or null when it can't (the channel then plays as usual). */
     suspend fun start(url: String, userAgent: String, headers: Map<String, String>): String? {
         stop()
+        shieldFailure = null
+        shieldStatus = if (shieldContext != null) "Galileo Shield: preparing model" else null
         synchronized(lock) {
             segments.clear()
             pending.clear()
@@ -58,20 +64,38 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             newConnection = false
         }
         dir.deleteRecursively()
-        if (!dir.mkdirs() || dir.usableSpace < MIN_FREE) return null
+        if (!dir.mkdirs() || dir.usableSpace < MIN_FREE) {
+            shieldFailure = "Insufficient private storage"
+            return null
+        }
         val ready = CompletableDeferred<Boolean>()
         alive = true
         job = scope.launch {
             try {
+                if (shieldContext != null) {
+                    GalileoShield.prepare(shieldContext)
+                    shieldStatus = "Galileo Shield: analyzing and buffering (40 seconds minimum)"
+                }
                 fill(url, userAgent, headers) { if (synchronized(lock) { segments.size } >= READY) ready.complete(true) }
-            } catch (e: Exception) {
-                // Shield errors and unsupported sources never authorize playback.
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (e: Exception) {
+                // No provider URL, credentials or private cache paths in diagnostics.
+                if (shieldContext != null) {
+                    shieldFailure = when {
+                        shieldStatus == "Galileo Shield: preparing model" -> "Protection model unavailable"
+                        e is IllegalStateException -> "Frame analysis or protected buffer failed"
+                        e is IOException -> "Stream read or format failed"
+                        else -> "Protection pipeline failed"
+                    }
+                    app.tiviate.data.EventLog.problem("Shield", "${shieldFailure}: ${e.javaClass.simpleName}/${e.cause?.javaClass?.simpleName.orEmpty()}")
+                }
             } finally {
                 alive = false
                 ready.complete(false)
             }
         }
         if (withTimeoutOrNull(if (shieldContext != null) 120_000L else START_TIMEOUT_MS) { ready.await() } != true) {
+            if (shieldContext != null && shieldFailure == null) shieldFailure = "Protected stream did not become ready"
             stop()
             return null
         }
@@ -120,7 +144,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             if (r != null) {
                 // Each connection gets its own cutter: the stream's clock may start over, so the next segment says so.
                 synchronized(lock) { newConnection = segments.isNotEmpty() }
-                val segmenter = TsSegmenter(TARGET_US) { segment, us -> add("ts", us) { out -> segment.writeTo(out) }; onAdded() }
+                val segmenter = TsSegmenter(TARGET_US, requireKeyframes = shieldContext != null) { segment, us -> add("ts", us) { out -> segment.writeTo(out) }; onAdded() }
                 try {
                     val input = r.body.byteStream()
                     while (true) {
@@ -163,8 +187,24 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             for (s in media.segments) {
                 if (s.sequence <= last) continue
                 last = s.sequence
-                val data = runCatching { get(s.uri, userAgent, headers).use { it.body.bytes() } }.getOrNull() ?: continue
-                add(if (media.init != null) "m4s" else "ts", s.durationMs * 1000) { out -> out.write(data) }
+                // Stream the segment to its private file rather than retaining a second HD copy in RAM.
+                get(s.uri, userAgent, headers).use { response ->
+                    add(if (media.init != null) "m4s" else "ts", s.durationMs * 1000) { out ->
+                        response.body.byteStream().use { input ->
+                            val bytes = ByteArray(64 * 1024)
+                            var written = 0L
+                            while (true) {
+                                if (!alive) throw kotlinx.coroutines.CancellationException("Buffer stopped")
+                                val n = input.read(bytes)
+                                if (n < 0) break
+                                written += n
+                                if (written > 32L * 1024 * 1024) throw IOException("Segment exceeds storage limit")
+                                out.write(bytes, 0, n)
+                            }
+                            if (written == 0L) throw IOException("Empty segment")
+                        }
+                    }
+                }
                 onAdded()
             }
             if (media.ended) return
@@ -185,7 +225,8 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             val file = File(dir, "pending_${incomingSequence++}.$extension")
             file.outputStream().use(write)
             val received = android.os.SystemClock.elapsedRealtime()
-            val approved = try { GalileoShield.approve(shieldContext, file, durationUs) }
+            val approved = try { GalileoShield.approve(shieldContext, file, durationUs) { if (!alive) throw kotlinx.coroutines.CancellationException("Shield stopped") } }
+                catch (cancel: kotlinx.coroutines.CancellationException) { file.delete(); throw cancel }
                 catch (e: Exception) { file.delete(); throw IllegalStateException("Shield analysis unavailable", e) }
             if (!alive) { file.delete(); throw IllegalStateException("Shield stopped") }
             if (approved) {

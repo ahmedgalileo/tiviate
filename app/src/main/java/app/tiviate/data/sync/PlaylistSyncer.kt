@@ -15,6 +15,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.buffer
 import okio.source
 
@@ -208,8 +209,23 @@ class PlaylistSyncer(
         if (!account.authorized) throw SyncException("Xtream login failed — check the server, username and password")
         val ext = XtreamUrls.preferredExtension(account.allowedFormats, p.preferHls)
 
-        val categoryList = xtreamHttp.getXtreamOrThrow(XtreamUrls.api(creds, "get_live_categories"), p.userAgent, "Categories")
-            .use { XtreamJson.categories(it.body.source()) }
+        // If a fresh account's category endpoint is down, recover group names from
+        // its authenticated M3U instead. Keep existing grouped channels untouched;
+        // never replace their group identities with approximate ones.
+        var fallbackGroups = emptyMap<Long, String>()
+        val categoryList = try {
+            xtreamHttp.getXtreamOrThrow(XtreamUrls.api(creds, "get_live_categories"), p.userAgent, "Categories")
+                .use { XtreamJson.categories(it.body.source()) }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (err: Exception) {
+            if (login != null || db.channels().hasGroupsBlocking(p.id)) throw err
+            fallbackGroups = try { m3uGroupNames(creds, ext, p.userAgent) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { throw err }
+            if (fallbackGroups.isEmpty()) throw err
+            app.tiviate.data.EventLog.note("Sync", "Live category endpoint unavailable; using authenticated M3U group names")
+            emptyList()
+        }
         // No groups this time although the playlist had them: a provider error page, not a real change.
         // Going on would strip every channel of its group (and bring back channels of hidden groups).
         if (categoryList.isEmpty() && db.channels().hasGroupsBlocking(p.id)) {
@@ -228,7 +244,7 @@ class PlaylistSyncer(
         val keys = StableKeyAssigner()
         // Where each stream already shows, as one number per stream and group (lists run to 100,000 streams).
         val groupNumber = HashMap<String, Long>().apply { categories.values.forEach { putIfAbsent(it, size.toLong()) } }
-        fun place(streamId: Long, group: String) = streamId * 1_048_576 + groupNumber.getValue(group)
+        fun place(streamId: Long, group: String) = streamId * 1_048_576 + groupNumber.getOrPut(group) { groupNumber.size.toLong() }
         val placed = HashSet<Long>()
         val placedByIds = HashSet<Long>()
         var loaded = 0
@@ -255,7 +271,7 @@ class PlaylistSyncer(
                     logoFallback = null,
                     catchupDays = if (s.tvArchive) s.tvArchiveDays else null,
                     catchupType = if (s.tvArchive) "xc" else null,
-                    sortIndex = ((categoryId?.let(rank::get) ?: categoryList.size) * band + position)
+                    sortIndex = (if (fallbackGroups.isNotEmpty()) position.toLong() else (categoryId?.let(rank::get) ?: categoryList.size) * band + position)
                         .coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
                     syncStamp = writer.stamp,
                 )
@@ -264,7 +280,8 @@ class PlaylistSyncer(
                 // ("x:<id>@<category>", not a "#k" repeat, so "Play a channel's repeats as its sources" keeps it in that group).
                 val ids = (listOfNotNull(s.categoryId) + s.otherCategoryIds).map { categoryOf(it) ?: it }
                 val primary = ids.firstOrNull { it in categories } ?: s.categoryId
-                val group = primary?.let(categories::get)
+                val group = primary?.let(categories::get) ?: fallbackGroups[s.streamId]
+                if (fallbackGroups.isNotEmpty() && group == null) return@liveStreams // never expose a channel with unknown recovered group
                 // Some panels also list the stream once per group as separate items: a group category_ids already
                 // gave it is not added again, but a plain repeat in the same group still is (it gets "#k" as before).
                 val primarySlot = group?.let { place(s.streamId, it) }
@@ -283,6 +300,25 @@ class PlaylistSyncer(
             }
         }
         return PlaylistSyncResult(count, 0, XtreamUrls.xmltv(creds), account.timezone)
+    }
+
+    private fun m3uGroupNames(creds: XtreamCredentials, ext: String, userAgent: String?): Map<Long, String> {
+        val url = XtreamUrls.api(creds).replace("/player_api.php?", "/get.php?") + "&type=m3u_plus&output=" +
+            if (ext == "m3u8") "m3u8" else "ts"
+        val groups = LinkedHashMap<Long, String>()
+        xtreamHttp.getXtreamOrThrow(url, userAgent, "Playlist categories").use { response ->
+            M3uParser.parse(response.body.source(), onHeader = {}) { entry ->
+                val path = entry.url.toHttpUrlOrNull()?.pathSegments ?: return@parse
+                val live = (path.size == 4 && path[0] == "live" && path[1] == creds.username && path[2] == creds.password) ||
+                    (path.size == 3 && path[0] == creds.username && path[1] == creds.password)
+                if (!live) return@parse
+                val id = path.last().substringBefore('.').toLongOrNull() ?: return@parse
+                val group = entry.groupTitle?.takeIf { it.isNotBlank() } ?: return@parse
+                if (groups.size >= 200_000) throw SyncException("Playlist categories exceed limit")
+                groups.putIfAbsent(id, group)
+            }
+        }
+        return groups
     }
 
     /** Panels write one category id as 7, "7", 7.0, "07" or " 7 " in their two lists: one spelling so they match. */
