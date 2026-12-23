@@ -96,7 +96,7 @@ class LibrarySyncerTest {
         val syncer = LibrarySyncer(h.db, h.http, clock = { 100 })
         assertTrue(runCatching { syncer.sync(id) }.isFailure)
         assertEquals("series still load", "Dark", h.db.vod().seriesItem(id, 9)?.name)
-        assertEquals("Movies download failed: HTTP 503", syncer.problems.value[id])
+        assertEquals("Movies: HTTP 503 / خطأ استجابة السيرفر", syncer.problems.value[id])
 
         serve("""[{"stream_id":1,"name":"Fast","category_id":"1"}]""")
         syncer.sync(id)
