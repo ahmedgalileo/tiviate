@@ -15,7 +15,8 @@ import app.tiviate.data.db.TiviateDatabase
 import app.tiviate.data.sync.EpgSyncer
 import app.tiviate.data.sync.PlaylistSyncer
 import app.tiviate.data.sync.SyncScheduler
-import app.tiviate.data.sync.getOrThrow
+import app.tiviate.data.sync.getXtreamOrThrow
+import app.tiviate.data.sync.xtreamMetadataClient
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -408,7 +409,7 @@ class PlaylistRepository(
             PlaylistType.M3U_URL -> p.url?.let(::xtreamCredentialsFromM3uUrl)
             else -> null
         } ?: return@withContext null
-        runCatching { http.getOrThrow(XtreamUrls.api(creds), p.userAgent, "Account").use { XtreamJson.account(it.body.source()) } }.getOrNull()
+        runCatching { http.xtreamMetadataClient().getXtreamOrThrow(XtreamUrls.api(creds), p.userAgent, "Account").use { XtreamJson.account(it.body.source()) } }.getOrNull()
     }
 
     private fun String?.blankToNull() = this?.trim()?.takeIf { it.isNotEmpty() }

@@ -60,7 +60,7 @@ object XtreamJson {
     fun categories(src: BufferedSource): List<XtreamCategory> {
         val r = xtreamReader(src)
         val out = ArrayList<XtreamCategory>()
-        if (r.peek() != JsonReader.Token.BEGIN_ARRAY) return out
+        if (r.peek() != JsonReader.Token.BEGIN_ARRAY) throw java.io.IOException("Invalid Xtream category response / استجابة تصنيفات غير صالحة")
         r.beginArray()
         while (r.hasNext()) {
             if (r.peek() != JsonReader.Token.BEGIN_OBJECT) { r.skipValue(); continue }

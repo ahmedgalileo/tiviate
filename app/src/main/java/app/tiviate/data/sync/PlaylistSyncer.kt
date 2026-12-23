@@ -51,6 +51,8 @@ class PlaylistSyncer(
         .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
+    private val xtreamHttp = http.xtreamMetadataClient()
+
     suspend fun sync(playlistId: Long, onProgress: (Int) -> Unit = {}): PlaylistSyncResult = withContext(Dispatchers.IO) {
         val playlist = db.playlists().get(playlistId) ?: throw SyncException("Playlist not found")
         val stamp = clock()
@@ -178,7 +180,7 @@ class PlaylistSyncer(
     ): PlaylistSyncResult {
         val main = login?.server?.let(XtreamUrls::normalizeServer) ?: XtreamUrls.normalizeServer(requireNotNull(p.xtreamServer))
         var creds = login?.copy(server = main) ?: XtreamCredentials(main, requireNotNull(p.xtreamUser), requireNotNull(p.xtreamPass))
-        fun account(c: XtreamCredentials) = http.getOrThrow(XtreamUrls.api(c), p.userAgent, "Account").use { XtreamJson.account(it.body.source()) }
+        fun account(c: XtreamCredentials) = xtreamHttp.getXtreamOrThrow(XtreamUrls.api(c), p.userAgent, "Account").use { XtreamJson.account(it.body.source()) }
         val account = try {
             account(creds)
         } catch (e: SyncException) {
@@ -187,7 +189,17 @@ class PlaylistSyncer(
             // The server doesn't answer: the provider's other addresses. The one that answers becomes the
             // server, so live TV, films and the guide all use it; the old one waits as a backup for next time.
             val backups = app.tiviate.core.xtream.XtreamServers.parse(p.xtreamBackupServers).filter { it != main }
-            val (alt, found) = backups.firstNotNullOfOrNull { b -> runCatching { b to account(creds.copy(server = b)) }.getOrNull() } ?: throw e
+            // Try the same host on standard HTTPS after an HTTP transport failure.
+            // Never downgrade HTTPS or guess custom ports.
+            val uri = runCatching { java.net.URI(main) }.getOrNull() ?: throw e
+            val upgrade = if ((e.cause as? java.io.IOException)?.isXtreamConnectionFailure() == true &&
+                uri.scheme == "http" && (uri.port == -1 || uri.port == 80) && uri.host != null)
+                "https://${uri.host}" else null
+            val candidates = (listOfNotNull(upgrade) + backups).distinct()
+                .filter { uri.scheme != "https" || it.startsWith("https://", ignoreCase = true) }
+            val (alt, found) = candidates.firstNotNullOfOrNull { b ->
+                runCatching { account(creds.copy(server = b)) }.getOrNull()?.takeIf { it.authorized }?.let { b to it }
+            } ?: throw e
             creds = creds.copy(server = alt)
             db.playlists().moveServerBlocking(p.id, alt, (listOf(main) + backups.filter { it != alt }).joinToString(", "))
             app.tiviate.data.EventLog.note("Sync", "${p.name}: the server didn't answer (${e.message}); ${java.net.URI(alt).host} did, and is the server now")
@@ -196,7 +208,7 @@ class PlaylistSyncer(
         if (!account.authorized) throw SyncException("Xtream login failed — check the server, username and password")
         val ext = XtreamUrls.preferredExtension(account.allowedFormats, p.preferHls)
 
-        val categoryList = http.getOrThrow(XtreamUrls.api(creds, "get_live_categories"), p.userAgent, "Categories")
+        val categoryList = xtreamHttp.getXtreamOrThrow(XtreamUrls.api(creds, "get_live_categories"), p.userAgent, "Categories")
             .use { XtreamJson.categories(it.body.source()) }
         // No groups this time although the playlist had them: a provider error page, not a real change.
         // Going on would strip every channel of its group (and bring back channels of hidden groups).
@@ -221,7 +233,7 @@ class PlaylistSyncer(
         val placedByIds = HashSet<Long>()
         var loaded = 0
         // The whole channel list in one answer: big accounts take a while to send it.
-        val count = slowHttp.getOrThrow(XtreamUrls.api(creds, "get_live_streams"), p.userAgent, "Channels").use { response ->
+        val count = xtreamHttp.getXtreamOrThrow(XtreamUrls.api(creds, "get_live_streams"), p.userAgent, "Channels").use { response ->
             XtreamJson.liveStreams(response.body.source()) { s ->
                 // provider "num" values often repeat; list order keeps number entry unambiguous. A channel listed in
                 // several groups has one number: its rows are one channel, and later channels keep their numbers.

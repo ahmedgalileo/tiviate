@@ -88,3 +88,65 @@ internal fun OkHttpClient.getOrThrow(url: String, userAgent: String?, what: Stri
     }
     return response
 }
+
+
+/** Xtream metadata has its own limits; never change the player/shield transport. */
+internal fun OkHttpClient.xtreamMetadataClient(): OkHttpClient = newBuilder()
+    .connectTimeout(30, TimeUnit.SECONDS)
+    .readTimeout(90, TimeUnit.SECONDS)
+    .callTimeout(120, TimeUnit.SECONDS)
+    .followRedirects(false) // Handle redirects explicitly to prohibit HTTPS -> HTTP.
+    .retryOnConnectionFailure(true) // System DNS, proxy selector and alternative IP routes.
+    .build()
+
+private const val XTREAM_USER_AGENT = "GalileoSafeIPTV/1.0 (Linux; Android) ExoPlayerLib/1.11.1"
+
+internal fun IOException.isXtreamConnectionFailure(): Boolean =
+    this is java.net.ConnectException || this is java.net.SocketTimeoutException ||
+        this is java.net.NoRouteToHostException || this is java.net.UnknownHostException
+
+/** A bounded retry for GET metadata only; no credentials or raw exception text in UI/log messages. */
+internal fun OkHttpClient.getXtreamOrThrow(url: String, userAgent: String?, what: String): Response {
+    var request = try {
+        Request.Builder().url(url).header("User-Agent", userAgent?.takeIf { it.isNotBlank() } ?: XTREAM_USER_AGENT).build()
+    } catch (e: IllegalArgumentException) {
+        throw SyncException("$what: invalid server address / عنوان السيرفر غير صحيح")
+    }
+    var redirects = 0
+    var retried = false
+    while (true) {
+        val response = try {
+            newCall(request).execute()
+        } catch (e: IOException) {
+            if (!retried && e.isXtreamConnectionFailure()) {
+                retried = true
+                continue
+            }
+            val reason = when (e) {
+                is javax.net.ssl.SSLException -> "TLS certificate or handshake error / خطأ شهادة أو اتصال مشفر"
+                is java.net.UnknownHostException -> "DNS lookup failed / تعذر الوصول لاسم السيرفر"
+                is java.net.SocketTimeoutException -> "Connection or response timed out / انتهت مهلة الاتصال أو الرد"
+                is java.net.ConnectException, is java.net.NoRouteToHostException -> "Cannot reach server (check network, port or proxy) / تعذر الاتصال بالسيرفر"
+                else -> "Network request failed / فشل طلب الشبكة"
+            }
+            throw SyncException("$what: ${request.url.host}:${request.url.port} - $reason", e)
+        }
+        if (response.isSuccessful) return response
+        val code = response.code
+        if (code in listOf(301, 302, 303, 307, 308)) {
+            val next = response.header("Location")?.let { request.url.resolve(it) }
+            response.close()
+            if (next == null || ++redirects > 5 || (request.url.isHttps && !next.isHttps)) {
+                throw SyncException("$what: unsafe or invalid redirect / إعادة توجيه غير آمنة أو غير صالحة")
+            }
+            request = request.newBuilder().url(next).build()
+            continue
+        }
+        response.close()
+        if (!retried && code in listOf(502, 503, 504)) {
+            retried = true
+            continue
+        }
+        throw SyncException("$what: HTTP $code / خطأ استجابة السيرفر")
+    }
+}

@@ -34,7 +34,7 @@ class LibrarySyncer(
     val problems: StateFlow<Map<Long, String>> = _problems
 
     /** Big panels take a while to start sending these lists: more patience than for the live channels. */
-    private val slow = http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
+    private val slow = http.xtreamMetadataClient()
 
     /**
      * Returns how many films and series were loaded (0 for playlists without an Xtream login). Films and series load on their own:
@@ -71,10 +71,10 @@ class LibrarySyncer(
 
     private fun syncMovies(p: PlaylistEntity, creds: XtreamCredentials, stamp: Long, adult: MutableSet<Long>): Int {
         val http = slow
-        val movieCats = rank(http.getOrThrow(XtreamUrls.api(creds, "get_vod_categories"), p.userAgent, "Movie groups").use { XtreamJson.categories(it.body.source()) })
+        val movieCats = rank(http.getXtreamOrThrow(XtreamUrls.api(creds, "get_vod_categories"), p.userAgent, "Movie groups").use { XtreamJson.categories(it.body.source()) })
         val movies = ArrayList<MovieEntity>(BATCH)
         var position = 0
-        val movieCount = http.getOrThrow(XtreamUrls.api(creds, "get_vod_streams"), p.userAgent, "Movies").use { response ->
+        val movieCount = http.getXtreamOrThrow(XtreamUrls.api(creds, "get_vod_streams"), p.userAgent, "Movies").use { response ->
             XtreamVodJson.movies(response.body.source()) { m ->
                 val (category, rank) = movieCats[m.categoryId] ?: (null to movieCats.size)
                 movies += MovieEntity(p.id, m.streamId, m.name, category, m.poster, m.rating, m.extension, m.addedAt, sortIndex(rank, ++position), stamp)
@@ -90,10 +90,10 @@ class LibrarySyncer(
 
     private fun syncSeries(p: PlaylistEntity, creds: XtreamCredentials, stamp: Long, adult: MutableSet<Long>): Int {
         val http = slow
-        val seriesCats = rank(http.getOrThrow(XtreamUrls.api(creds, "get_series_categories"), p.userAgent, "Series groups").use { XtreamJson.categories(it.body.source()) })
+        val seriesCats = rank(http.getXtreamOrThrow(XtreamUrls.api(creds, "get_series_categories"), p.userAgent, "Series groups").use { XtreamJson.categories(it.body.source()) })
         val series = ArrayList<SeriesEntity>(BATCH)
         var position = 0
-        val seriesCount = http.getOrThrow(XtreamUrls.api(creds, "get_series"), p.userAgent, "Series").use { response ->
+        val seriesCount = http.getXtreamOrThrow(XtreamUrls.api(creds, "get_series"), p.userAgent, "Series").use { response ->
             XtreamVodJson.series(response.body.source()) { s ->
                 val (category, rank) = seriesCats[s.categoryId] ?: (null to seriesCats.size)
                 series += SeriesEntity(
