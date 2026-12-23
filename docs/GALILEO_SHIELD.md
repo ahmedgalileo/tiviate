@@ -1,4 +1,4 @@
-# Galileo Safe IPTV — 1.0.0-alpha02
+# Galileo Safe IPTV — 1.0.0-alpha03
 Developer-only, not certified family-safe; real-device image accuracy, throughput and integration not verified.
 The app always filters. The original main branch remains unmodified.
 - Unencrypted single-video MPEG-TS live segments: sampled local NudeNet model at 250ms interval, minimum 40 seconds before approved segment publication; detected content omitted (audio + video), unknown/failed analysis stops playback; no unfiltered fallback.

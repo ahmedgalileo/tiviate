@@ -25,9 +25,17 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest --tests app.tiviate.player.GalileoShieldTest :app:assembleDebug --no-daemon
+      - name: Verify installable APK signature
+        run: |
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -s "$APK"
+          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$SIGNER" verify --verbose "$APK"
+          mkdir -p dist
+          cp "$APK" dist/Galileo-Safe-IPTV-1.0.0-alpha03.apk
       - name: Keep experimental APK
         uses: actions/upload-artifact@v4
         with:
-          name: Galileo-Safe-IPTV-alpha02-developer
-          path: app/build/outputs/apk/debug/*.apk
+          name: Galileo-Safe-IPTV-alpha03-developer
+          path: dist/Galileo-Safe-IPTV-1.0.0-alpha03.apk
           if-no-files-found: error
