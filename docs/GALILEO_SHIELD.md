@@ -1,12 +1,10 @@
-# Galileo Safe IPTV — 1.0.0-alpha01
-Experimental branch. NOT a certified family-safe player. No model accuracy or device performance verified.
-The default build is always-on, rather than allowing an unprotected mode. Main is unchanged.
-For unencrypted single-video MPEG-TS segments: local sampled-frame inference (250 ms interval) with NudeNet v3 320n / ONNX Runtime, minimum 40 seconds from segment receipt to publishing, and dropping detected segments (both audio and video). No raw bytes released through the protected live manifest. Unknown sources, missing model, decoding / inference errors and dead buffers stop the guarded engine; external player, trailer, multiview are blocked in this experimental build.
-Limitations: live only; HLS fMP4, encrypted/DRM, separate audio, archive and VOD are intentionally unavailable in protected playback pending integration. No audio speech analysis or kiss detection. No guarantee short scenes will be detected, no protection for other apps, posters, recordings exported outside app, or system-level bypasses. Existing Tiviate category PIN remains; no separate shield PIN or Cairo yet. No automatic blackout replacement — rejected segments are omitted with a discontinuity. Hardware decoder compatibility and TS timestamps require real-device testing.
-## Model provisioning
-For developer testing, obtain 320n.onnx from upstream release:
-https://github.com/notAI-tech/NudeNet/releases/tag/v3.4-weights
-Review applicable model/weights license and verify the trusted SHA-256 before placing it at app/src/main/assets/galileo/320n.onnx. If absent, playback fails closed.
-Tiviate GPL-3.0: preserve LICENSE and NOTICE. NudeNet repository AGPL-3.0; separate redistribution terms for the trained weights have not been independently confirmed. Do not publish model/APK containing weights until terms and corresponding-source obligations are verified. ONNX Runtime MIT. No weight redistribution is performed by this commit.
-## Build
-JDK 17 / Android SDK 36. Run ./gradlew :app:assembleDebug. This is a developer test APK, not production. The original upstream player and copyright notices remain in main.
+# Galileo Safe IPTV — 1.0.0-alpha02
+Developer-only, not certified family-safe; real-device image accuracy, throughput and integration not verified.
+The app always filters. The original main branch remains unmodified.
+- Unencrypted single-video MPEG-TS live segments: sampled local NudeNet model at 250ms interval, minimum 40 seconds before approved segment publication; detected content omitted (audio + video), unknown/failed analysis stops playback; no unfiltered fallback.
+- Progressive HTTP(S) MP4 VOD: private complete download (max 1 GiB, reserve 256 MiB), full sampled scan, play only if wholly approved. A single unsafe detection blocks the entire title; precise skip-and-resume is not yet implemented. No DRM, archive, fMP4 live or separate-audio support in protected mode.
+- Guardian sensitivity (strict 0.25 / standard 0.35) uses existing parental PIN and stops playback on changes. Shield cannot be disabled in this alpha. Font Cairo bundled with OFL; Arabic layout direction and protection messages added.
+- On first analysis the device fetches official nudenet 3.4.2 wheel (~11MB) via HTTPS, checks the published PyPI SHA-256, extracts nudenet/320n.onnx in memory and caches the verified wheel. No Python code executed. No frames or video sent to the model provider. Offline after successful download. If unavailable or incompatible, fail closed. No model bundled or redistributed by this APK.
+Sources: https://pypi.org/project/nudenet/3.4.2/ (PyPI package labels MIT; upstream repository AGPL-3.0, separate weight terms not independently verified; no weight redistribution). ONNX Runtime MIT. Cairo SIL OFL 1.1, sourced from googlefonts/Cairo commit 73d16933c6a0f341c27a69e401da83dcb0d53114. Original Tiviate GPL-3.0 notices preserved.
+Limitations: samples can miss brief/undetected scenes; no audio speech classifier, no kiss classifier, no poster filter or device-wide protection. Full-file VOD scanning can take a long time and exhaust thermal/storage resources on weak TVs. No production safety claim. External player, trailer and multiview remain blocked in alpha.
+Build: JDK 17 / Android SDK 36; ./gradlew :app:assembleDebug. Developer APK only.

@@ -3,11 +3,6 @@ on:
   push:
     branches: [galileo-shield-poc]
   workflow_dispatch:
-    inputs:
-      model_sha256:
-        description: Verified SHA-256 of authorized NudeNet v3.4 320n.onnx weights (optional for compile-only)
-        required: false
-        type: string
 permissions:
   contents: read
 jobs:
@@ -26,15 +21,6 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
           fi
           test -d "$ANDROID_HOME/platforms/android-36"
-      - name: Optional verified developer model
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.model_sha256 != '' }}
-        env:
-          MODEL_SHA256: ${{ inputs.model_sha256 }}
-        run: |
-          [[ "$MODEL_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
-          mkdir -p app/src/main/assets/galileo
-          curl --fail --location --retry 2 https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/320n.onnx -o app/src/main/assets/galileo/320n.onnx
-          echo "$MODEL_SHA256  app/src/main/assets/galileo/320n.onnx" | sha256sum -c -
       - name: Focused delay test and compile
         run: |
           chmod +x gradlew
@@ -42,6 +28,6 @@ jobs:
       - name: Keep experimental APK
         uses: actions/upload-artifact@v4
         with:
-          name: Galileo-Safe-IPTV-alpha01-developer
+          name: Galileo-Safe-IPTV-alpha02-developer
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

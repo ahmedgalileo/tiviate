@@ -29,17 +29,22 @@ internal object GalileoShield {
     private const val SIZE = 320
     private const val STEP_US = 250_000L
     private const val MAX_SEGMENT_US = 15_000_000L
-    private const val THRESHOLD = 0.35f
+    private fun prefs(context: Context) = context.getSharedPreferences("galileo_shield", Context.MODE_PRIVATE)
+    fun strict(context: Context) = prefs(context).getBoolean("strict", true)
+    fun setStrict(context: Context, settings: app.tiviate.data.AppSettings, pin: String, value: Boolean): Boolean {
+        if (!app.tiviate.data.Parental.matches(settings, pin)) return false
+        return prefs(context).edit().putBoolean("strict", value).commit()
+    }
     // NudeNet v3 320n class order, see upstream nudenet/nudenet.py.
     private val blocked = intArrayOf(2, 3, 4, 6, 14)
     private val env by lazy { OrtEnvironment.getEnvironment() }
     private var session: OrtSession? = null
 
     @Synchronized private fun detect(context: Context, image: Bitmap): Boolean {
-        val ort = session ?: context.assets.open("galileo/320n.onnx").use { input ->
+        val ort = session ?: run {
             OrtSession.SessionOptions().use { options ->
                 options.setIntraOpNumThreads(2)
-                env.createSession(input.readBytes(), options).also { session = it }
+                env.createSession(GalileoModel.load(context), options).also { session = it }
             }
         }
         val square = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
@@ -64,15 +69,16 @@ internal object GalileoShield {
                     if (channels.size != 22) throw IOException("Unexpected NudeNet class count")
                     val rows = channels.map { it as? FloatArray ?: throw IOException("Unexpected tensor") }
                     if (rows.any { it.size != 2100 || it.any { v -> !v.isFinite() } }) throw IOException("Invalid tensor")
-                    return blocked.any { klass -> rows[klass + 4].any { it >= THRESHOLD } }
+                    val threshold = if (strict(context)) 0.25f else 0.35f
+                    return blocked.any { klass -> rows[klass + 4].any { it >= threshold } }
                 }
             }
         } finally { square.recycle() }
     }
 
     /** true only if every requested sample succeeded and none triggered the detector. */
-    fun approve(context: Context, segment: File, durationUs: Long): Boolean {
-        if (durationUs !in 1..MAX_SEGMENT_US || !segment.name.endsWith(".ts")) throw IOException("Unsupported segment")
+    fun approve(context: Context, segment: File, durationUs: Long?, checkActive: () -> Unit = {}): Boolean {
+        if (durationUs != null && (durationUs !in 1..MAX_SEGMENT_US || !segment.name.endsWith(".ts"))) throw IOException("Unsupported segment")
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(segment.absolutePath)
@@ -86,9 +92,10 @@ internal object GalileoShield {
             retriever.setDataSource(segment.absolutePath)
             val measured = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 ?.times(1000) ?: throw IOException("Missing duration")
-            if (measured <= 0 || kotlin.math.abs(measured - durationUs) > 500_000L) throw IOException("Uncertain segment timing")
+            if (measured <= 0 || measured > 14_400_000_000L || (durationUs != null && kotlin.math.abs(measured - durationUs) > 500_000L)) throw IOException("Uncertain segment timing")
             var time = 0L
             while (time < measured) {
+                checkActive()
                 if (Thread.currentThread().isInterrupted) throw IOException("Scan interrupted")
                 val frame = if (Build.VERSION.SDK_INT >= 27) {
                     val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0

@@ -1213,6 +1213,17 @@ private fun ParentalSection() {
     var firstPin by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
     var settingWord by remember { mutableStateOf(false) }
+    val shieldContext = androidx.compose.ui.platform.LocalContext.current
+    var strictShield by remember { mutableStateOf(app.tiviate.player.GalileoShield.strict(shieldContext)) }
+    var shieldPin by remember { mutableStateOf(false) }
+    if (shieldPin) {
+        PinDialog(t("Enter the current PIN"), onPin = { pin ->
+            val ok = app.tiviate.player.GalileoShield.setStrict(shieldContext, settings, pin, !strictShield)
+            if (ok) { graph.player.stop(); strictShield = !strictShield; shieldPin = false }
+            ok
+        }, onCancel = { shieldPin = false })
+        return
+    }
     if (settingWord) {
         app.tiviate.ui.organise.TextInputDialog(t("Recovery word"), t("A word only grown-ups know (empty: none)"), "", onSave = { word ->
             settingWord = false
@@ -1222,6 +1233,14 @@ private fun ParentalSection() {
         return
     }
     SectionColumn {
+        Heading(t("Galileo Shield"))
+        Caption(t("Local visual protection is always on. Live streams wait at least 40 seconds."))
+        Caption(t("The first scan downloads a verified model (about 11 MB). Video is never sent to the model provider."))
+        if (settings.pinHash != null) {
+            ToggleRow(t("Strict visual protection"), strictShield, { shieldPin = true }, caption = t("Changing sensitivity requires your parental PIN."))
+        } else {
+            Caption(t("Set a parental PIN to change protection sensitivity."))
+        }
         Caption(t("A 4-digit PIN locks the channels and groups you choose. Long-press OK on a channel (or in a group) and pick Lock. Locked channels ask for the PIN before they play."))
         Caption(t("The same PIN can lock Settings too, so nobody changes them without it (Lock Settings too, once a PIN is set)."))
         ToggleRow(

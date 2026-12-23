@@ -15,13 +15,14 @@ import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 import app.tiviate.data.AppSettings
 
+private val cairo = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(app.tiviate.R.font.cairo))
 private val typography = Typography(
-    headlineSmall = TextStyle(fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold, color = Tokens.Text),
-    titleMedium = TextStyle(fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold, color = Tokens.Text),
-    bodyLarge = TextStyle(fontSize = Tokens.BodySize, color = Tokens.Text),
-    bodyMedium = TextStyle(fontSize = Tokens.BodySize, color = Tokens.Text),
-    bodySmall = TextStyle(fontSize = Tokens.CaptionSize, color = Tokens.TextSecondary),
-    labelMedium = TextStyle(fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium, color = Tokens.TextSecondary),
+    headlineSmall = TextStyle(fontFamily = cairo, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold, color = Tokens.Text),
+    titleMedium = TextStyle(fontFamily = cairo, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold, color = Tokens.Text),
+    bodyLarge = TextStyle(fontFamily = cairo, fontSize = Tokens.BodySize, color = Tokens.Text),
+    bodyMedium = TextStyle(fontFamily = cairo, fontSize = Tokens.BodySize, color = Tokens.Text),
+    bodySmall = TextStyle(fontFamily = cairo, fontSize = Tokens.CaptionSize, color = Tokens.TextSecondary),
+    labelMedium = TextStyle(fontFamily = cairo, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium, color = Tokens.TextSecondary),
 )
 
 /** Applies the Appearance settings: colours and styles through [ThemeState], font size through the text scale. */
@@ -46,6 +47,7 @@ fun TiviateTheme(settings: AppSettings = AppSettings(), content: @Composable () 
     )
     val density = LocalDensity.current
     CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides (if ((settings.language ?: app.tiviate.ui.I18n.tagFor(java.util.Locale.getDefault())) in listOf("ar", "fa", "he", "ur")) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr),
         LocalDensity provides Density(density.density, density.fontScale * settings.fontSize.scale),
         LocalBringIntoViewSpec provides ComfortableScroll,
     ) {

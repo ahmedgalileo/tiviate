@@ -112,6 +112,10 @@ class Media3Engine(
     private var playingSinceMs = 0L
     /** Rewind live TV (Settings → Playback): the buffer on the device, and which link it holds (or couldn't). */
     private var liveBuffer: LiveBuffer? = null
+    private var shieldVodJob: kotlinx.coroutines.Job? = null
+    private var shieldVodFile: java.io.File? = null
+    private var shieldVodUrl: String? = null
+    private var shieldVodGeneration = 0L
     private var bufferedLink: String? = null
     private var bufferedLocal: String? = null
     private var unbufferable: String? = null
@@ -577,6 +581,7 @@ class Media3Engine(
             player.stop()
             player.clearMediaItems()
             dropBuffer()
+            clearShieldVod()
         }
         plutoSid = java.util.UUID.randomUUID().toString()
         request = Request(
@@ -616,6 +621,10 @@ class Media3Engine(
 
     private fun startCurrent(keepPlace: Boolean = false) {
         val r = request ?: return
+        if (GalileoShield.enabled && r.channelKey.startsWith(VOD_KEY)) {
+            startShieldVod(r)
+            return
+        }
         if (GalileoShield.enabled && !shieldEligible(r)) {
             shieldStop("Unsupported source in Galileo Shield")
             return
@@ -730,12 +739,62 @@ class Media3Engine(
         !r.url.substringBefore('?').endsWith(".mpd", ignoreCase = true) &&
         UdpProxy.rewrite(r.url, settings.udpProxy) == r.url
 
+    private fun clearShieldVod() {
+        shieldVodGeneration++
+        shieldVodJob?.cancel()
+        shieldVodJob = null
+        shieldVodFile?.delete()
+        shieldVodFile = null
+        shieldVodUrl = null
+    }
+
+    private fun startShieldVod(r: Request) {
+        if (r.drm != null || !r.url.substringBefore('?').endsWith(".mp4", ignoreCase = true) ||
+            !(r.url.startsWith("https://") || r.url.startsWith("http://"))) {
+            shieldStop("Only progressive MP4 is supported for protected VOD")
+            return
+        }
+        if (shieldVodJob?.isActive == true && shieldVodUrl == r.url) return
+        val existing = shieldVodFile
+        if (existing != null && shieldVodUrl == r.url && existing.isFile) {
+            val position = player.currentPosition.coerceAtLeast(r.startAtMs)
+            player.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(existing)), position)
+            player.prepare()
+            if (pausedAtMs == null) player.play()
+            return
+        }
+        player.stop()
+        player.clearMediaItems()
+        dropBuffer()
+        clearShieldVod()
+        shieldVodUrl = r.url
+        val generation = shieldVodGeneration
+        _state.update { it.copy(isBuffering = true, notice = "Galileo Shield: scanning full video") }
+        shieldVodJob = bufferScope.launch {
+            var approved: java.io.File? = null
+            try {
+                approved = GalileoVod.prepare(context, http, r.url, r.userAgent, r.headers)
+                if (generation != shieldVodGeneration || request?.url != r.url) return@launch
+                shieldVodFile = approved
+                approved = null
+                val local = shieldVodFile ?: throw java.io.IOException("Approved video missing")
+                player.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(local)), r.startAtMs.coerceAtLeast(0))
+                player.prepare()
+                if (pausedAtMs == null) player.play()
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (err: Exception) {
+                if (generation == shieldVodGeneration) shieldStop("VOD blocked or analysis unavailable")
+            } finally { approved?.delete() }
+        }
+    }
+
     private fun shieldStop(reason: String) {
         request = null
         main.removeCallbacks(retryRunnable)
         player.stop()
         player.clearMediaItems()
         dropBuffer()
+        clearShieldVod()
         showIssue(PlaybackIssue.UNSUPPORTED_FORMAT, "Galileo Shield: $reason")
     }
 
@@ -1186,12 +1245,14 @@ class Media3Engine(
         player.stop()
         player.clearMediaItems()
         _state.value = PlaybackState()
+        clearShieldVod()
         liveBuffer?.clear()
         bufferedLink = null
     }
 
     override fun release() {
         main.removeCallbacksAndMessages(null)
+        clearShieldVod()
         liveBuffer?.clear()
         player.removeListener(listener)
         player.release()
