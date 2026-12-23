@@ -21,6 +21,10 @@ object Trailer {
 
     /** Opens it in the YouTube app (or a browser); says so when the device has neither. */
     fun open(context: Context, trailer: String?, title: String) {
+        if (app.tiviate.player.GalileoShield.enabled) {
+            Toast.makeText(context, t("External playback blocked by Galileo Shield."), Toast.LENGTH_LONG).show()
+            return
+        }
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri(trailer, title))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { Toast.makeText(context, t("No app on this device can play the trailer."), Toast.LENGTH_LONG).show() }
     }

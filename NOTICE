@@ -14,3 +14,7 @@ This product includes software developed by third parties:
 - ZXing (QR codes) — Apache License 2.0 — ZXing authors
 
 Tiviate does not contain code, images or text from TiviMate or any other proprietary player.
+
+Galileo Safe IPTV experimental fork — based on Tiviate (GPL-3.0).
+ONNX Runtime: MIT, https://github.com/microsoft/onnxruntime
+NudeNet interface/weights: https://github.com/notAI-tech/NudeNet (repository AGPL-3.0; weights not bundled or cleared for redistribution).

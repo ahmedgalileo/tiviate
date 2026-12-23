@@ -16,18 +16,19 @@ android {
     // (com.amitdevstudio.couchwave, kept from its first name, Couchwave TV), targeting Android 16 as new Play apps must.
     val play = project.hasProperty("play")
     defaultConfig {
-        applicationId = if (play) "com.amitdevstudio.couchwave" else "app.tiviate"
+        applicationId = "com.galileo.safeiptv"
         minSdk = 24
         targetSdk = if (play) 36 else 35
         versionCode = 68
-        versionName = if (play) "1.4.0" else "0.9.17"
-        resValue("string", "app_name", if (play) "TVphile" else "Tiviate")
+        versionName = "1.0.0-alpha01"
+        resValue("string", "app_name", "Galileo Safe IPTV")
+        buildConfigField("boolean", "GALILEO_SHIELD", "true")
         testInstrumentationRunner = "app.tiviate.TiviateTestRunner"
         // Each instrumented test runs in a fresh process with cleared app data.
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
         // F-Droid builds (-Pfdroid) leave updates to F-Droid: no GitHub check and no install permission.
         // Google Play builds leave them to Play, and also go without donation links and starting with the TV.
-        buildConfigField("boolean", "SELF_UPDATE", (!project.hasProperty("fdroid") && !play).toString())
+        buildConfigField("boolean", "SELF_UPDATE", "false")
         buildConfigField("boolean", "PLAY", play.toString())
     }
     if (project.hasProperty("fdroid")) sourceSets["release"].manifest.srcFile("src/fdroid/AndroidManifest.xml")
@@ -98,6 +99,7 @@ ksp {
 
 dependencies {
     implementation(project(":core"))
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.21.1")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

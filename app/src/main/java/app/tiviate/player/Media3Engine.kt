@@ -211,7 +211,10 @@ class Media3Engine(
     private val tick = object : Runnable {
         override fun run() {
             val p = player
-            if (request != null && pausedAtMs == null) {
+            if (GalileoShield.enabled && request != null && bufferedLocal != null && liveBuffer?.alive != true) {
+                shieldStop("Analyzer stopped")
+            }
+            if (request != null && pausedAtMs == null && (!GalileoShield.enabled || bufferedLocal != null)) {
                 val buffering = p.playbackState == Player.STATE_BUFFERING
                 // Logged: these restarts were silent, and a loop of them (report #234) left nothing to go on.
                 if (reconnector.onSample(SystemClock.elapsedRealtime(), p.isPlaying, buffering, p.currentPosition)) {
@@ -570,6 +573,11 @@ class Media3Engine(
         alternatives: List<String>, subtitle: ExternalSubtitle?, quick: Boolean,
     ) {
         main.removeCallbacks(retryRunnable)
+        if (GalileoShield.enabled) {
+            player.stop()
+            player.clearMediaItems()
+            dropBuffer()
+        }
         plutoSid = java.util.UUID.randomUUID().toString()
         request = Request(
             workingUrl[channelKey]?.takeIf { StreamFallback.otherFormat(it) == url } ?: url, headers, userAgent, channelKey,
@@ -608,6 +616,10 @@ class Media3Engine(
 
     private fun startCurrent(keepPlace: Boolean = false) {
         val r = request ?: return
+        if (GalileoShield.enabled && !shieldEligible(r)) {
+            shieldStop("Unsupported source in Galileo Shield")
+            return
+        }
         // An archive that can't seek would start over (Media3 plays such a stream from its start): it reopens at its place.
         if (keepPlace && archiveUnseekable && player.playbackState != Player.STATE_ENDED) {
             archiveLinkAt(r, archiveOffsetMs + player.currentPosition)?.let { request = it; return startCurrent() }
@@ -632,6 +644,11 @@ class Media3Engine(
         // Links go over the network; recordings (file://) and picked files (content://) are read locally.
         // Stalker portal channels are stored as stalker:// links: each connect (and reconnect) asks the portal for a fresh one.
         val dataSource = androidx.media3.datasource.ResolvingDataSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(context, network)) { spec ->
+            if (GalileoShield.enabled) {
+                val root = bufferedLocal?.let { android.net.Uri.parse(it).path }?.let { java.io.File(it).parentFile }?.canonicalFile
+                val candidate = spec.uri.path?.let { java.io.File(it).canonicalFile }
+                if (spec.uri.scheme != "file" || root == null || candidate == null || candidate.parentFile != root || (candidate.name != "live.m3u8" && !candidate.name.matches(Regex("seg_[0-9]+[.]ts")))) throw java.io.IOException("Shield rejected unapproved URI")
+            }
             val proxied = UdpProxy.rewrite(spec.uri.toString(), settings.udpProxy)
             if (proxied != spec.uri.toString()) spec.withUri(android.net.Uri.parse(proxied))
             else if (spec.uri.scheme != app.tiviate.data.stalker.StalkerLinks.SCHEME) {
@@ -642,7 +659,11 @@ class Media3Engine(
                 .withAdditionalHeaders(app.tiviate.data.stalker.StalkerLinks.headers(spec.uri.toString()))
         }
         // Rewind live TV: an ordinary live link plays from the buffer once it has a few seconds (else as usual).
-        val local = if (bufferable(r)) bufferedLocal?.takeIf { bufferedLink == r.url && liveBuffer?.alive == true } ?: run { startBuffer(r); return } else null
+        val local = if (GalileoShield.enabled || bufferable(r)) bufferedLocal?.takeIf { bufferedLink == r.url && liveBuffer?.alive == true } ?: run {
+            if (GalileoShield.enabled && bufferedLink == r.url && liveBuffer?.alive == true) return
+            startBuffer(r); return
+        } else null
+        if (GalileoShield.enabled && local == null) { shieldStop("Unanalyzed source"); return }
         // What plays now isn't buffered (an archive, a film, DRM): the buffer of the channel before it lets go of its connection.
         if (local == null) dropBuffer()
         val item = MediaItem.Builder()
@@ -703,14 +724,35 @@ class Media3Engine(
         bufferedLocal = null
     }
 
+    private fun shieldEligible(r: Request): Boolean = !isFilm() && !r.channelKey.startsWith(VOD_KEY) &&
+        r.drm == null && r.manifestMime != MimeTypes.APPLICATION_MPD &&
+        (r.url.startsWith("http://") || r.url.startsWith("https://")) &&
+        !r.url.substringBefore('?').endsWith(".mpd", ignoreCase = true) &&
+        UdpProxy.rewrite(r.url, settings.udpProxy) == r.url
+
+    private fun shieldStop(reason: String) {
+        request = null
+        main.removeCallbacks(retryRunnable)
+        player.stop()
+        player.clearMediaItems()
+        dropBuffer()
+        showIssue(PlaybackIssue.UNSUPPORTED_FORMAT, "Galileo Shield: $reason")
+    }
+
     private fun startBuffer(r: Request) {
-        val window = settings.liveRewindMinutes * 60_000L
-        val buffer = liveBuffer?.takeIf { it.windowMs == window } ?: LiveBuffer(java.io.File(context.cacheDir, "live"), http, window).also { liveBuffer?.clear(); liveBuffer = it }
+        val window = if (GalileoShield.enabled) GalileoShield.WINDOW_MS else settings.liveRewindMinutes * 60_000L
+        val buffer = if (GalileoShield.enabled) {
+            player.stop()
+            player.clearMediaItems()
+            liveBuffer?.clear()
+            LiveBuffer(java.io.File(context.cacheDir, "shield-" + java.util.UUID.randomUUID()), http, window, context.applicationContext).also { liveBuffer = it }
+        } else liveBuffer?.takeIf { it.windowMs == window } ?: LiveBuffer(java.io.File(context.cacheDir, "live"), http, window).also { liveBuffer?.clear(); liveBuffer = it }
         bufferedLink = r.url
         bufferedLocal = null
         bufferScope.launch {
             val local = buffer.start(r.url, r.userAgent, r.headers)
-            if (request?.url != r.url) return@launch // another channel meanwhile
+            if (request?.url != r.url || liveBuffer !== buffer) return@launch // another channel meanwhile
+            if (GalileoShield.enabled && (local == null || !buffer.alive)) { shieldStop("Analysis unavailable or timed out"); return@launch }
             if (local == null) unbufferable = r.url else bufferedLocal = local
             startCurrent()
         }

@@ -1162,5 +1162,7 @@
 "Off: the TV shows a new code each time. On: it keeps the code you choose. Anyone on your Wi-Fi who knows it can send things to this TV, so use at least 6 digits and a network you trust.": "إيقاف: يعرض التلفزيون رمزًا جديدًا في كل مرة. تشغيل: يحتفظ بالرمز الذي تختاره. أي شخص على شبكة Wi-Fi يعرفه يمكنه إرسال أشياء إلى هذا التلفزيون، لذا استخدم 6 أرقام على الأقل وشبكة تثق بها.",
 "The code needs at least 6 digits.": "يحتاج الرمز إلى 6 أرقام على الأقل.",
 "Save code": "حفظ الرمز",
-"Too many wrong codes. Wait %d s, then try again.": "رموز خاطئة كثيرة. انتظر %d ث، ثم حاول مرة أخرى."
+"Too many wrong codes. Wait %d s, then try again.": "رموز خاطئة كثيرة. انتظر %d ث، ثم حاول مرة أخرى.",
+  "External playback blocked by Galileo Shield.": "تم منع التشغيل الخارجي بواسطة حماية جاليليو.",
+  "Multi-view blocked by Galileo Shield.": "تم منع العرض المتعدد بواسطة حماية جاليليو."
 }

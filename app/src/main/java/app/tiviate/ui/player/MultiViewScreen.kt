@@ -127,6 +127,10 @@ internal fun multiViewMove(selected: Int, move: TileMove, layout: MultiLayout): 
  */
 @Composable
 fun MultiViewScreen() {
+    if (app.tiviate.player.GalileoShield.enabled) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(t("Multi-view blocked by Galileo Shield.")) }
+        return
+    }
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val context = LocalContext.current

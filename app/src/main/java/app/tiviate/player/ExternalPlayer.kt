@@ -24,6 +24,10 @@ object ExternalPlayer {
      * player"), so the picker shows only the first time. Without it the picker always shows, and its choice is remembered.
      */
     fun open(context: Context, url: String, title: String, useRemembered: Boolean = false): Boolean {
+        if (GalileoShield.enabled) {
+            android.widget.Toast.makeText(context, app.tiviate.ui.t("External playback blocked by Galileo Shield."), android.widget.Toast.LENGTH_LONG).show()
+            return false
+        }
         // Report 318: a portal channel's link ("stalker://…") means nothing to VLC. The portal's real link is asked for
         // first (a network call: off the main thread), then handed over.
         if (url.startsWith(app.tiviate.data.stalker.StalkerLinks.SCHEME + "://")) {

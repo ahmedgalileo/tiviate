@@ -24,12 +24,16 @@ import okhttp3.Response
  * [windowMs] on any channel. A plain MPEG-TS stream is cut at its keyframes ([TsSegmenter]); an HLS one has its
  * segments copied as they come. It is the one connection to the provider, as before. Encrypted HLS isn't buffered.
  */
-class LiveBuffer(private val dir: File, private val http: OkHttpClient, val windowMs: Long) {
+class LiveBuffer(private val dir: File, private val http: OkHttpClient, val windowMs: Long, private val shieldContext: android.content.Context? = null) {
     private class Segment(val sequence: Long, val file: File, val durationUs: Long, val discontinuity: Boolean)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val segments = ArrayDeque<Segment>()
+    private data class Pending(val file: File, val durationUs: Long, val receivedMs: Long, val discontinuity: Boolean)
+    private val pending = ArrayDeque<Pending>()
+    private var incomingSequence = 0L
+    private var blockedBefore = false
     private var nextSequence = 0L
     private var droppedDiscontinuities = 0
     private var init: String? = null
@@ -45,6 +49,9 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         stop()
         synchronized(lock) {
             segments.clear()
+            pending.clear()
+            incomingSequence = 0L
+            blockedBefore = false
             nextSequence = 0
             droppedDiscontinuities = 0
             init = null
@@ -57,14 +64,14 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         job = scope.launch {
             try {
                 fill(url, userAgent, headers) { if (synchronized(lock) { segments.size } >= READY) ready.complete(true) }
-            } catch (e: IOException) {
-                // Can't be reached, or stopped for good.
+            } catch (e: Exception) {
+                // Shield errors and unsupported sources never authorize playback.
             } finally {
                 alive = false
                 ready.complete(false)
             }
         }
-        if (withTimeoutOrNull(START_TIMEOUT_MS) { ready.await() } != true) {
+        if (withTimeoutOrNull(if (shieldContext != null) 120_000L else START_TIMEOUT_MS) { ready.await() } != true) {
             stop()
             return null
         }
@@ -151,6 +158,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             coroutineContext.ensureActive()
             val media = Hls.media(text, playlistUrl)
             if (media.encrypted) throw IOException("Encrypted streams aren't kept")
+            if (shieldContext != null && media.init != null) throw IOException("Galileo Shield: fragmented MP4 not supported")
             media.init?.let { uri -> if (init == null) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers).use { it.body.bytes() }); init = "init.mp4" } }
             for (s in media.segments) {
                 if (s.sequence <= last) continue
@@ -172,10 +180,37 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
 
     /** A new segment; the oldest go once the rest still fill the window (or while storage runs short); then the list. */
     private fun add(extension: String, durationUs: Long, write: (java.io.OutputStream) -> Unit) = synchronized(lock) {
-        val sequence = nextSequence++
-        val file = File(dir, "seg_$sequence.$extension").apply { outputStream().use(write) }
-        segments.addLast(Segment(sequence, file, durationUs, newConnection))
-        newConnection = false
+        if (shieldContext != null) {
+            if (!alive || dir.usableSpace < RESERVE || pending.size >= 250) throw IllegalStateException("Shield buffer unavailable")
+            val file = File(dir, "pending_${incomingSequence++}.$extension")
+            file.outputStream().use(write)
+            val received = android.os.SystemClock.elapsedRealtime()
+            val approved = try { GalileoShield.approve(shieldContext, file, durationUs) }
+                catch (e: Exception) { file.delete(); throw IllegalStateException("Shield analysis unavailable", e) }
+            if (!alive) { file.delete(); throw IllegalStateException("Shield stopped") }
+            if (approved) {
+                pending.addLast(Pending(file, durationUs, received, newConnection || blockedBefore))
+                blockedBefore = false
+            } else {
+                file.delete()
+                blockedBefore = true
+            }
+            newConnection = false
+            val now = android.os.SystemClock.elapsedRealtime()
+            while (pending.isNotEmpty() && galileoMature(pending.first().receivedMs, now)) {
+                val item = pending.removeFirst()
+                val seq = nextSequence++
+                val approvedFile = File(dir, "seg_$seq.ts")
+                if (!item.file.renameTo(approvedFile)) throw IllegalStateException("Cannot publish analyzed segment")
+                segments.addLast(Segment(seq, approvedFile, item.durationUs, item.discontinuity))
+            }
+            if (segments.isEmpty()) return@synchronized
+        } else {
+            val sequence = nextSequence++
+            val file = File(dir, "seg_$sequence.$extension").apply { outputStream().use(write) }
+            segments.addLast(Segment(sequence, file, durationUs, newConnection))
+            newConnection = false
+        }
         var total = segments.sumOf { it.durationUs }
         while (segments.size > READY && (total - segments.first().durationUs >= windowMs * 1000 || dir.usableSpace < RESERVE)) {
             val old = segments.removeFirst()
